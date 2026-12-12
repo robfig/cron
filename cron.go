@@ -256,13 +256,17 @@ func (c *Cron) run() {
 			// and stop requests.
 			timer = time.NewTimer(100000 * time.Hour)
 		} else {
-			timer = time.NewTimer(c.entries[0].Next.Sub(now))
+			sleep := c.entries[0].Next.Sub(now)
+			if sleep > maxSleep {
+				sleep = maxSleep
+			}
+			timer = time.NewTimer(sleep)
 		}
 
 		for {
 			select {
-			case now = <-timer.C:
-				now = now.In(c.location)
+			case <-timer.C:
+				now = c.now()
 				c.logger.Info("wake", "now", now)
 
 				// Run every entry whose next time was less than now
@@ -313,9 +317,16 @@ func (c *Cron) startJob(j Job) {
 	}()
 }
 
+// timeNow is the wall clock. Tests replace it to simulate clock jumps
+var timeNow = time.Now
+
+// maxSleep caps how long run waits before it checks the wall clock again,
+// so a clock jump delays a job by atmost this much
+var maxSleep = time.Minute
+
 // now returns current time in c location
 func (c *Cron) now() time.Time {
-	return time.Now().In(c.location)
+	return timeNow().In(c.location)
 }
 
 // Stop stops the cron scheduler if it is running; otherwise it does nothing.
