@@ -298,3 +298,84 @@ func TestSlash0NoHang(t *testing.T) {
 		t.Error("expected an error on 0 increment")
 	}
 }
+
+// A UTC offset change can shift the wall clock by a fraction of an hour. The search must not lose
+// the matching hour of the day that follows it.
+func TestNextAfterHalfHourOffsetChange(t *testing.T) {
+	tests := []struct {
+		zone, spec string
+		start      time.Time
+		expected   []time.Time
+	}{
+		{
+			// 2016-05-01 02:30 -04:30 becomes 03:00 -04:00.
+			zone:  "America/Caracas",
+			spec:  "0 12 * * *",
+			start: time.Date(2016, time.April, 30, 12, 0, 0, 0, mustLocation(t, "America/Caracas")),
+			expected: []time.Time{
+				time.Date(2016, time.May, 1, 12, 0, 0, 0, mustLocation(t, "America/Caracas")),
+				time.Date(2016, time.May, 2, 12, 0, 0, 0, mustLocation(t, "America/Caracas")),
+			},
+		},
+		{
+			// 2016-04-03 02:00 +11:00 becomes 01:30 +10:30.
+			zone:  "Australia/Lord_Howe",
+			spec:  "0 12 * * *",
+			start: time.Date(2016, time.April, 2, 12, 0, 0, 0, mustLocation(t, "Australia/Lord_Howe")),
+			expected: []time.Time{
+				time.Date(2016, time.April, 3, 12, 0, 0, 0, mustLocation(t, "Australia/Lord_Howe")),
+				time.Date(2016, time.April, 4, 12, 0, 0, 0, mustLocation(t, "Australia/Lord_Howe")),
+			},
+		},
+	}
+
+	for _, test := range tests {
+		sched, err := ParseStandard("CRON_TZ=" + test.zone + " " + test.spec)
+		if err != nil {
+			t.Fatalf("%s: %v", test.zone, err)
+		}
+		next := test.start
+		for i, expected := range test.expected {
+			next = sched.Next(next)
+			if !next.Equal(expected) {
+				t.Errorf("%s call %d: got %s, want %s", test.zone, i+1, next, expected)
+			}
+		}
+	}
+}
+
+// At a fall back the clock repeats an hour, and the repeated wall clock time belongs to the hour the
+// schedule did not ask for. Next must move past it and land on the run of the requested hour.
+func TestNextAtRepeatedHour(t *testing.T) {
+	loc := mustLocation(t, "Pacific/Chatham")
+	sched, err := ParseStandard("CRON_TZ=Pacific/Chatham 45 3 * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	next := time.Date(2016, time.April, 2, 3, 45, 0, 0, loc)
+	expected := []time.Time{
+		// 2016-04-03 03:45 +13:45 never occurs: the clock falls back to 02:45 +12:45 at that instant.
+		time.Date(2016, time.April, 3, 3, 45, 0, 0, loc),
+		time.Date(2016, time.April, 4, 3, 45, 0, 0, loc),
+	}
+	for i, want := range expected {
+		prev := next
+		next = sched.Next(next)
+		if !next.Equal(want) {
+			t.Errorf("call %d: got %s, want %s", i+1, next, want)
+		}
+		if !next.After(prev) {
+			t.Errorf("call %d: %s is not after %s", i+1, next, prev)
+		}
+	}
+}
+
+func mustLocation(t *testing.T, name string) *time.Location {
+	t.Helper()
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return loc
+}
