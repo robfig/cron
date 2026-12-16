@@ -145,6 +145,14 @@ WRAP:
 		if t.Hour() == 0 {
 			goto WRAP
 		}
+
+		// A UTC offset change can leave the minute field non-zero, which would make every following
+		// step land mid-hour and skip the matching hour. Move to the start of the next hour instead.
+		if 1<<uint(t.Hour())&s.Hour == 0 {
+			if minute := t.Minute(); minute != 0 {
+				t = t.Add(time.Duration(60-minute) * time.Minute)
+			}
+		}
 	}
 
 	for 1<<uint(t.Minute())&s.Minute == 0 {
@@ -152,9 +160,12 @@ WRAP:
 			added = true
 			t = t.Truncate(time.Minute)
 		}
+		hour := t.Hour()
 		t = t.Add(1 * time.Minute)
 
-		if t.Minute() == 0 {
+		// A UTC offset change can move the clock back into an earlier hour, where a matching minute
+		// would belong to the wrong hour. Start over from the current time in that case.
+		if t.Minute() == 0 || t.Hour() != hour {
 			goto WRAP
 		}
 	}
@@ -164,9 +175,10 @@ WRAP:
 			added = true
 			t = t.Truncate(time.Second)
 		}
+		minute := t.Minute()
 		t = t.Add(1 * time.Second)
 
-		if t.Second() == 0 {
+		if t.Second() == 0 || t.Minute() != minute {
 			goto WRAP
 		}
 	}
