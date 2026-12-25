@@ -95,54 +95,41 @@ WRAP:
 	// Find the first applicable month.
 	// If it's this month, then do nothing.
 	for 1<<uint(t.Month())&s.Month == 0 {
-		// If we have to add a month, reset the other parts to 0.
-		if !added {
-			added = true
-			// Otherwise, set the date at the beginning (since the current time is irrelevant).
-			t = time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, loc)
-		}
-		t = t.AddDate(0, 1, 0)
+		// If we have to add a month, reset the other parts to the start of the month.
+		added = true
+		y, m, _ := t.Date()
+		t = startOfDay(y, m+1, 1, loc)
 
 		// Wrapped around.
-		if t.Month() == time.January {
+		if t.Year() != y {
 			goto WRAP
 		}
 	}
 
 	// Now get a day in that month.
 	//
-	// NOTE: This causes issues for daylight savings regimes where midnight does
-	// not exist.  For example: Sao Paulo has DST that transforms midnight on
-	// 11/3 into 1am. Handle that by noticing when the Hour ends up != 0.
+	// NOTE: Midnight may not exist in timezones with midnight DST spring-forward
+	// transitions (e.g. America/Sao_Paulo, Africa/Cairo, Asia/Beirut) or skipped
+	// calendar days across the International Date Line (e.g. Pacific/Apia).
+	// startOfDay ensures we advance to the earliest existing local time on or
+	// after the next calendar day.
 	for !dayMatches(s, t) {
-		if !added {
-			added = true
-			t = time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
-		}
-		t = t.AddDate(0, 0, 1)
-		// Notice if the hour is no longer midnight due to DST.
-		// Add an hour if it's 23, subtract an hour if it's 1.
-		if t.Hour() != 0 {
-			if t.Hour() > 12 {
-				t = t.Add(time.Duration(24-t.Hour()) * time.Hour)
-			} else {
-				t = t.Add(time.Duration(-t.Hour()) * time.Hour)
-			}
-		}
+		added = true
+		y, m, d := t.Date()
+		t = startOfDay(y, m, d+1, loc)
 
-		if t.Day() == 1 {
+		if t.Month() != m {
 			goto WRAP
 		}
 	}
 
+	day := t.Day()
 	for 1<<uint(t.Hour())&s.Hour == 0 {
-		if !added {
-			added = true
-			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), 0, 0, 0, loc)
-		}
-		t = t.Add(1 * time.Hour)
+		added = true
+		_, m, sec := t.Clock()
+		t = t.Add(time.Duration(60-m)*time.Minute - time.Duration(sec)*time.Second)
 
-		if t.Hour() == 0 {
+		if t.Hour() == 0 || t.Day() != day {
 			goto WRAP
 		}
 	}
@@ -185,4 +172,34 @@ func dayMatches(s *SpecSchedule, t time.Time) bool {
 		return domMatch && dowMatch
 	}
 	return domMatch || dowMatch
+}
+
+// startOfDay returns the earliest instant in loc whose local calendar date is
+// on or after (year, month, day). Normally this is 00:00:00 on that date,
+// except when midnight falls inside a forward UTC offset transition (such as
+// a midnight DST spring-forward or a skipped date across the International
+// Date Line).
+func startOfDay(year int, month time.Month, day int, loc *time.Location) time.Time {
+	d := time.Date(year, month, day, 0, 0, 0, 0, loc)
+	gotY, gotM, gotD := d.Date()
+	if gotY == year && gotM == month && gotD == day {
+		return d
+	}
+	wantY, wantM, wantD := time.Date(year, month, day, 0, 0, 0, 0, time.UTC).Date()
+	for dateBefore(gotY, gotM, gotD, wantY, wantM, wantD) {
+		h, m, s := d.Clock()
+		d = d.Add(24*time.Hour - time.Duration(h)*time.Hour - time.Duration(m)*time.Minute - time.Duration(s)*time.Second)
+		gotY, gotM, gotD = d.Date()
+	}
+	return d
+}
+
+func dateBefore(y1 int, m1 time.Month, d1, y2 int, m2 time.Month, d2 int) bool {
+	if y1 != y2 {
+		return y1 < y2
+	}
+	if m1 != m2 {
+		return m1 < m2
+	}
+	return d1 < d2
 }

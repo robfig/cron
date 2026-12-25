@@ -298,3 +298,111 @@ func TestSlash0NoHang(t *testing.T) {
 		t.Error("expected an error on 0 increment")
 	}
 }
+
+func TestNextMidnightTransitions(t *testing.T) {
+	tests := []struct {
+		name     string
+		start    string
+		spec     string
+		expected string
+	}{
+		// Positive-offset midnight DST spring-forward (00:00 -> 01:00):
+		// time.Date resolves non-existent midnight to 01:00 on the target date.
+		{
+			name:     "Cairo weekly job on midnight DST day",
+			start:    "2010-04-29T10:00:00+0200",
+			spec:     "CRON_TZ=Africa/Cairo 0 9 * * Fri",
+			expected: "2010-04-30T09:00:00+0300",
+		},
+		{
+			name:     "Cairo specific date on midnight DST day",
+			start:    "2010-04-29T10:00:00+0200",
+			spec:     "CRON_TZ=Africa/Cairo 0 9 30 4 *",
+			expected: "2010-04-30T09:00:00+0300",
+		},
+		{
+			name:     "Beirut weekly job on midnight DST day",
+			start:    "2016-03-26T10:00:00+0200",
+			spec:     "CRON_TZ=Asia/Beirut 0 9 * * Sun",
+			expected: "2016-03-27T09:00:00+0300",
+		},
+		{
+			name:     "Beirut 1am immediately after skipped midnight",
+			start:    "2016-03-26T10:00:00+0200",
+			spec:     "CRON_TZ=Asia/Beirut 0 1 27 3 *",
+			expected: "2016-03-27T01:00:00+0300",
+		},
+
+		// Hour loop wrapping across a skipped midnight must re-check day/month.
+		{
+			name:     "Cairo Thursday job does not fire on Friday after midnight jump",
+			start:    "2010-04-29T10:00:00+0200",
+			spec:     "CRON_TZ=Africa/Cairo 0 9 * * Thu",
+			expected: "2010-05-06T09:00:00+0300",
+		},
+		{
+			name:     "Sao Paulo Nov 3 job does not fire on Nov 4 after midnight jump",
+			start:    "2018-11-03T10:00:00-0300",
+			spec:     "CRON_TZ=America/Sao_Paulo 0 9 3 11 *",
+			expected: "2019-11-03T09:00:00-0300",
+		},
+
+		// Month loop advancing into a month whose 1st day skips midnight
+		// (America/Asuncion 2017-10-01: 00:00 -0400 -> 01:00 -0300).
+		{
+			name:     "Asuncion daily job in October starting in September",
+			start:    "2017-09-05T10:00:00-0400",
+			spec:     "CRON_TZ=America/Asuncion 0 9 * 10 *",
+			expected: "2017-10-01T09:00:00-0300",
+		},
+		{
+			name:     "Asuncion Oct 15 job starting in September",
+			start:    "2017-09-05T10:00:00-0400",
+			spec:     "CRON_TZ=America/Asuncion 0 9 15 10 *",
+			expected: "2017-10-15T09:00:00-0300",
+		},
+		{
+			name:     "Asuncion midnight job in Nov after Oct 1 rollover",
+			start:    "2017-09-30T10:00:00-0400",
+			spec:     "CRON_TZ=America/Asuncion 0 0 1 9,11 *",
+			expected: "2017-11-01T00:00:00-0300",
+		},
+
+		// Sub-hour midnight offset change (America/Paramaribo 1984-10-01: 00:00 -> 00:30).
+		{
+			name:     "Paramaribo 9am after 30-minute midnight jump",
+			start:    "1984-09-30T10:00:00-0330",
+			spec:     "CRON_TZ=America/Paramaribo 0 9 1 10 *",
+			expected: "1984-10-01T09:00:00-0300",
+		},
+
+		// Entire calendar day skipped across the International Date Line
+		// (Pacific/Apia skipped 2011-12-30: Dec 29 23:59:59 -1000 -> Dec 31 00:00:00 +1400).
+		{
+			name:     "Apia Dec 31 after skipped Dec 30",
+			start:    "2011-12-29T10:00:00-1000",
+			spec:     "CRON_TZ=Pacific/Apia 0 9 31 12 *",
+			expected: "2011-12-31T09:00:00+1400",
+		},
+		{
+			name:     "Apia job for skipped Dec 30 advances to next year",
+			start:    "2011-12-29T10:00:00-1000",
+			spec:     "CRON_TZ=Pacific/Apia 0 9 30 12 *",
+			expected: "2012-12-30T09:00:00+1400",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			sched, err := ParseStandard(tc.spec)
+			if err != nil {
+				t.Fatalf("ParseStandard(%q): %v", tc.spec, err)
+			}
+			actual := sched.Next(getTime(tc.start))
+			expected := getTime(tc.expected)
+			if !actual.Equal(expected) {
+				t.Errorf("%s, %q: (expected) %v != %v (actual)", tc.start, tc.spec, expected, actual)
+			}
+		})
+	}
+}
