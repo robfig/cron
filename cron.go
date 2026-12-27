@@ -23,7 +23,7 @@ type Cron struct {
 	location  *time.Location
 	parser    ScheduleParser
 	nextID    EntryID
-	jobWaiter sync.WaitGroup
+	jobWaiter *sync.WaitGroup
 }
 
 // ScheduleParser is an interface for schedule spec parsers that return a Schedule
@@ -99,15 +99,15 @@ func (s byTime) Less(i, j int) bool {
 //
 //   Time Zone
 //     Description: The time zone in which schedules are interpreted
-//     Default:     time.Local
+//	  Default:     time.Local
 //
 //   Parser
 //     Description: Parser converts cron spec strings into cron.Schedules.
-//     Default:     Accepts this spec: https://en.wikipedia.org/wiki/Cron
+//	  Default:     Accepts this spec: https://en.wikipedia.org/wiki/Cron
 //
 //   Chain
 //     Description: Wrap submitted jobs to customize behavior.
-//     Default:     A chain that recovers panics and logs them to stderr.
+//	  Default:     A chain that recovers panics and logs them to stderr.
 //
 // See "cron.With*" to modify the default behavior.
 func New(opts ...Option) *Cron {
@@ -219,7 +219,8 @@ func (c *Cron) Start() {
 		return
 	}
 	c.running = true
-	go c.run()
+	c.jobWaiter = &sync.WaitGroup{}
+	go c.run(c.jobWaiter)
 }
 
 // Run the cron scheduler, or no-op if already running.
@@ -230,13 +231,15 @@ func (c *Cron) Run() {
 		return
 	}
 	c.running = true
+	c.jobWaiter = &sync.WaitGroup{}
+	wg := c.jobWaiter
 	c.runningMu.Unlock()
-	c.run()
+	c.run(wg)
 }
 
 // run the scheduler.. this is private just due to the need to synchronize
 // access to the 'running' state variable.
-func (c *Cron) run() {
+func (c *Cron) run(wg *sync.WaitGroup) {
 	c.logger.Info("start")
 
 	// Figure out the next activation times for each entry.
@@ -270,7 +273,7 @@ func (c *Cron) run() {
 					if e.Next.After(now) || e.Next.IsZero() {
 						break
 					}
-					c.startJob(e.WrappedJob)
+					c.startJob(wg, e.WrappedJob)
 					e.Prev = e.Next
 					e.Next = e.Schedule.Next(now)
 					c.logger.Info("run", "now", now, "entry", e.ID, "next", e.Next)
@@ -305,10 +308,10 @@ func (c *Cron) run() {
 }
 
 // startJob runs the given job in a new goroutine.
-func (c *Cron) startJob(j Job) {
-	c.jobWaiter.Add(1)
+func (c *Cron) startJob(wg *sync.WaitGroup, j Job) {
+	wg.Add(1)
 	go func() {
-		defer c.jobWaiter.Done()
+		defer wg.Done()
 		j.Run()
 	}()
 }
@@ -327,9 +330,14 @@ func (c *Cron) Stop() context.Context {
 		c.stop <- struct{}{}
 		c.running = false
 	}
+	// Capture the current run's WaitGroup: a later Start allocates a fresh
+	// one, so this Wait never races with Add calls from a restarted Cron.
+	wg := c.jobWaiter
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
-		c.jobWaiter.Wait()
+		if wg != nil {
+			wg.Wait()
+		}
 		cancel()
 	}()
 	return ctx
