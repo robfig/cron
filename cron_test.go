@@ -700,3 +700,23 @@ func stop(cron *Cron) chan bool {
 func newWithSeconds() *Cron {
 	return New(WithParser(secondParser), WithChain())
 }
+
+// TestCronStopStartDoesNotReuseWaitGroup ensures restarting after Stop does
+// not Add to the WaitGroup a previous Stop is still Wait-ing on, which
+// panics with "sync: WaitGroup is reused before previous Wait has returned".
+func TestCronStopStartDoesNotReuseWaitGroup(t *testing.T) {
+	cron := New()
+	cron.Schedule(fastSchedule{}, FuncJob(func() {
+		time.Sleep(2 * time.Millisecond)
+	}))
+	for i := 0; i < 50; i++ {
+		cron.Start()
+		time.Sleep(2 * time.Millisecond)
+		cron.Stop()
+	}
+	<-cron.Stop().Done()
+}
+
+type fastSchedule struct{}
+
+func (fastSchedule) Next(t time.Time) time.Time { return t.Add(time.Millisecond) }
