@@ -245,6 +245,26 @@ func getTime(value string) time.Time {
 	panic("could not parse time value " + value)
 }
 
+func TestNextWithNilLocation(t *testing.T) {
+	sched, err := ParseStandard("* * * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, ok := sched.(*SpecSchedule)
+	if !ok {
+		t.Fatalf("expected *SpecSchedule, got %T", sched)
+	}
+	spec.Location = nil
+
+	loc := time.FixedZone("UTC+2", 2*60*60)
+	now := time.Date(2025, 1, 1, 0, 0, 0, 0, loc)
+	got := spec.Next(now)
+	want := time.Date(2025, 1, 1, 0, 1, 0, 0, loc)
+	if !got.Equal(want) || got.Location() != loc {
+		t.Fatalf("Next() = %v (location %v), want %v", got, got.Location(), want)
+	}
+}
+
 func TestNextWithTz(t *testing.T) {
 	runs := []struct {
 		time, spec string

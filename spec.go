@@ -71,11 +71,11 @@ func (s *SpecSchedule) Next(t time.Time) time.Time {
 	// as local to the time provided.
 	origLocation := t.Location()
 	loc := s.Location
-	if loc == time.Local {
+	if loc == nil || loc == time.Local {
 		loc = t.Location()
 	}
-	if s.Location != time.Local {
-		t = t.In(s.Location)
+	if loc != t.Location() {
+		t = t.In(loc)
 	}
 
 	// Start at the earliest possible time (the upcoming second).
