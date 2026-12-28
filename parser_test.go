@@ -381,3 +381,25 @@ func annual(loc *time.Location) *SpecSchedule {
 		Location: loc,
 	}
 }
+
+func TestRejectEmptyCommaFieldsAndWildcardRanges(t *testing.T) {
+	invalid := []string{
+		", * * * *",
+		",,,, * * * *",
+		"0,,5 * * * *",
+		"* , * * *",
+		"* * * * ,",
+		"*-5 * * * *",
+		"?-99 * * * *",
+		"*-5/2 * * * *",
+	}
+	for _, spec := range invalid {
+		if _, err := ParseStandard(spec); err == nil {
+			t.Errorf("ParseStandard(%q): expected error, got nil", spec)
+		}
+	}
+	secondParser := NewParser(Second | Minute | Hour | Dom | Month | Dow)
+	if _, err := secondParser.Parse(", * * * * *"); err == nil {
+		t.Errorf("secondParser.Parse(%q): expected error, got nil", ", * * * * *")
+	}
+}
