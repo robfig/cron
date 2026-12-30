@@ -298,3 +298,41 @@ func TestSlash0NoHang(t *testing.T) {
 		t.Error("expected an error on 0 increment")
 	}
 }
+
+func TestNextLeapDayAcrossNonLeapCentury(t *testing.T) {
+	sched, err := ParseStandard("0 0 29 2 *")
+	if err != nil {
+		t.Fatalf("ParseStandard failed: %v", err)
+	}
+	cases := []struct {
+		start time.Time
+		want  time.Time
+	}{
+		{
+			start: time.Date(2096, time.February, 29, 0, 0, 0, 0, time.UTC),
+			want:  time.Date(2104, time.February, 29, 0, 0, 0, 0, time.UTC),
+		},
+		{
+			start: time.Date(2096, time.March, 1, 0, 0, 0, 0, time.UTC),
+			want:  time.Date(2104, time.February, 29, 0, 0, 0, 0, time.UTC),
+		},
+		{
+			start: time.Date(1896, time.March, 1, 0, 0, 0, 0, time.UTC),
+			want:  time.Date(1904, time.February, 29, 0, 0, 0, 0, time.UTC),
+		},
+	}
+	for _, tc := range cases {
+		if got := sched.Next(tc.start); !got.Equal(tc.want) {
+			t.Errorf("Next(%v) = %v, want %v", tc.start, got, tc.want)
+		}
+	}
+
+	// Unsatisfiable dates must still return the zero time.
+	unsat, err := ParseStandard("0 0 30 2 *")
+	if err != nil {
+		t.Fatalf("ParseStandard failed: %v", err)
+	}
+	if got := unsat.Next(time.Date(2096, time.March, 1, 0, 0, 0, 0, time.UTC)); !got.IsZero() {
+		t.Errorf("unsatisfiable Next() = %v, want zero time", got)
+	}
+}
