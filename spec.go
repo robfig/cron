@@ -84,8 +84,8 @@ func (s *SpecSchedule) Next(t time.Time) time.Time {
 	// This flag indicates whether a field has been incremented.
 	added := false
 
-	// If no time is found within five years, return zero.
-	yearLimit := t.Year() + 5
+	// If no time is found within eight years (the longest gap between leap days), return zero.
+	yearLimit := t.Year() + 8
 
 WRAP:
 	if t.Year() > yearLimit {
